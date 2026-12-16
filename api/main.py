@@ -7,7 +7,7 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import ORJSONResponse
+from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
@@ -21,7 +21,6 @@ app = FastAPI(
     title="commanders",
     version="0.1.0",
     summary="Washington Commanders front-office analytics (read-only)",
-    default_response_class=ORJSONResponse,
 )
 app.state.limiter = limiter
 app.add_middleware(SlowAPIMiddleware)
@@ -40,4 +39,4 @@ app.include_router(gm.router)
 
 @app.exception_handler(RateLimitExceeded)
 async def _rate_limited(request, exc):  # noqa: ANN001
-    return ORJSONResponse({"detail": "rate limit exceeded"}, status_code=429)
+    return JSONResponse({"detail": "rate limit exceeded"}, status_code=429)
