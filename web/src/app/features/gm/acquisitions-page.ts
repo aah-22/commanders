@@ -14,7 +14,7 @@ const METRIC_LABEL: Record<string, string> = {
   epa_per_target: 'EPA / target',
   snap_share: 'snap share',
   pressure_rate: 'pressures / snap',
-  play_rate: 'plays made / snap',
+  play_rate: 'splash plays / snap',
   passer_rating_allowed: 'rating allowed',
 };
 

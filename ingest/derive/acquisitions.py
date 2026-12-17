@@ -119,8 +119,13 @@ def build(
     df = df.join(prod, on="gsis_id", how="left")
     df = df.with_columns(
         name=pl.coalesce([pl.col("prod_name"), pl.col("contract_name"), pl.col("source_name")]),
-        position=pl.coalesce([pl.col("contract_position"), pl.col("prod_position"), pl.col("source_position")]),
-        pos_group=pl.coalesce([pos.group_expr("contract_position", "source_position"), pl.col("prod_group")]),
+        # this season's offensive skill label (production already resolved it) beats the contract's, as in production
+        position=pl.when(pl.col("prod_group").is_in(pos.SKILL))
+        .then(pl.col("prod_position"))
+        .otherwise(pl.coalesce([pl.col("contract_position"), pl.col("prod_position"), pl.col("source_position")])),
+        pos_group=pl.when(pl.col("prod_group").is_in(pos.SKILL))
+        .then(pl.col("prod_group"))
+        .otherwise(pl.coalesce([pos.group_expr("contract_position", "source_position"), pl.col("prod_group")])),
     )
     cols = [c.name for c in schema.acquisitions.c]
     ints = [c.name for c in schema.acquisitions.c if isinstance(c.type, schema.Integer)]

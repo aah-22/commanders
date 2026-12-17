@@ -142,7 +142,7 @@ Built (phase 4), with the simplifications that made it shippable from the data n
 - **Position groups** (`ingest/derive/positions.py`): QB RB WR TE OL IDL ED LB CB S ST, resolved from the most precise
   source first (OTC contract position → depth-chart slot → 2025+ coarse roster position → `nfl.players`). One headline
   metric per group: QB EPA/play over attempts + sacks + carries, RB EPA/touch, WR/TE EPA/target, IDL/ED PFR pressures
-  per defensive snap, LB plays made (tackles + TFL + sacks + PD + INT + FF) per snap, CB/S PFR passer rating allowed
+  per defensive snap, LB splash plays (TFL + sacks + PD + INT + FF) per snap among linebackers on 40%+ of the defensive snaps, CB/S PFR passer rating allowed
   (low is good, percentile flipped), OL and ST snap share (no public per-lineman production stat; availability is the
   honest proxy). Participation data stops at 2025, so no coverage-EPA or personnel metrics.
 - **`gm.player_season_production`** (`ingest/derive/production.py`): every player with stats, snaps or a roster row in

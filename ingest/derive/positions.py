@@ -45,7 +45,9 @@ HEADLINE: dict[str, tuple[str, bool]] = {
 
 # minimum sample (in the headline metric's denominator) before a player is percentiled; per game played it is small
 # early in a season, so the floor is a season total that a starter clears by week 3
-MIN_SAMPLE: dict[str, tuple[str, int]] = {
+# LB is the exception: its sample is snap share, so only real starters are ranked (on 60 snaps a backup with three
+# solo tackles topped the group, ahead of a linebacker on 94% of the snaps)
+MIN_SAMPLE: dict[str, tuple[str, float]] = {
     "QB": ("plays", 60),
     "RB": ("touches", 25),
     "WR": ("targets", 12),
@@ -53,7 +55,7 @@ MIN_SAMPLE: dict[str, tuple[str, int]] = {
     "OL": ("snaps", 60),
     "IDL": ("snaps", 60),
     "ED": ("snaps", 60),
-    "LB": ("snaps", 60),
+    "LB": ("snap_share", 0.4),
     "CB": ("targets_allowed", 8),
     "S": ("targets_allowed", 6),
     "ST": ("snaps", 10),
@@ -96,10 +98,24 @@ def to_group(label: str | None) -> str | None:
     return _MAP.get(label.strip().upper())
 
 
+def _mapped(col: str) -> pl.Expr:
+    return pl.col(col).str.to_uppercase().str.strip_chars().replace_strict(_MAP, default=None)
+
+
 def group_expr(*columns: str) -> pl.Expr:
     """First non-null group across the given label columns, in priority order."""
     expr = pl.lit(None, dtype=pl.Utf8)
     for col in reversed(columns):
-        mapped = pl.col(col).str.to_uppercase().str.strip_chars().replace_strict(_MAP, default=None)
-        expr = pl.coalesce([mapped, expr])
+        expr = pl.coalesce([_mapped(col), expr])
     return expr
+
+
+# offensive skill groups, where this season's depth chart and roster are as precise as the contract and more current:
+# a contract keeps the position a player signed at (Colson Yankoff's says RB; the 2026 team lists him at TE)
+SKILL = ["QB", "RB", "WR", "TE"]
+
+
+def current_skill_expr(*columns: str) -> pl.Expr:
+    """The first of this season's labels that maps to an offensive skill group, else null."""
+    first = group_expr(*columns)
+    return pl.when(first.is_in(SKILL)).then(first).otherwise(None)

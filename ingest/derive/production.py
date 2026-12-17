@@ -68,7 +68,9 @@ def _stats(pgs: pl.DataFrame) -> pl.DataFrame:
 
 
 def _snaps(snaps: pl.DataFrame) -> pl.DataFrame:
-    """Season snaps and share: the player's offense or defense snaps over every game his team played."""
+    """Season snaps and share: the player's offense or defense snaps over every game his team played. Special-teams
+    snaps count only for a player with no scrimmage snaps at all (kickers, punters, snappers): a core special-teamer
+    on 80% of kicks must not read as a starter at his listed position."""
     if snaps.is_empty():
         return pl.DataFrame(
             schema={"gsis_id": pl.Utf8, "snaps": pl.Int64, "snap_share": pl.Float64, "snap_team": pl.Utf8}
@@ -76,18 +78,21 @@ def _snaps(snaps: pl.DataFrame) -> pl.DataFrame:
     df = snaps.filter(pl.col("gsis_id").is_not_null())
     team_games = df.group_by("team").agg(team_games=pl.col("game_id").n_unique())
     per = df.with_columns(
-        side_snaps=pl.max_horizontal(
-            pl.col("offense_snaps").fill_null(0), pl.col("defense_snaps").fill_null(0), pl.col("st_snaps").fill_null(0)
-        ),
-        side_pct=pl.max_horizontal(
-            pl.col("offense_pct").fill_null(0), pl.col("defense_pct").fill_null(0), pl.col("st_pct").fill_null(0)
-        ),
+        side_snaps=pl.max_horizontal(pl.col("offense_snaps").fill_null(0), pl.col("defense_snaps").fill_null(0)),
+        side_pct=pl.max_horizontal(pl.col("offense_pct").fill_null(0), pl.col("defense_pct").fill_null(0)),
     )
     out = per.group_by("gsis_id").agg(
-        snaps=pl.col("side_snaps").sum().cast(pl.Int64),
-        pct_sum=pl.col("side_pct").sum(),
+        scrim_snaps=pl.col("side_snaps").sum(),
+        scrim_pct=pl.col("side_pct").sum(),
+        st_snaps=pl.col("st_snaps").fill_null(0).sum(),
+        st_pct=pl.col("st_pct").fill_null(0).sum(),
         snap_team=pl.col("team").sort_by("week").last(),
     )
+    scrim = pl.col("scrim_snaps") > 0
+    out = out.with_columns(
+        snaps=pl.when(scrim).then(pl.col("scrim_snaps")).otherwise(pl.col("st_snaps")).cast(pl.Int64),
+        pct_sum=pl.when(scrim).then(pl.col("scrim_pct")).otherwise(pl.col("st_pct")),
+    ).drop(["scrim_snaps", "scrim_pct", "st_snaps", "st_pct"])
     out = out.join(team_games.rename({"team": "snap_team"}), on="snap_team", how="left")
     return out.with_columns(snap_share=_rate(pl.col("pct_sum"), pl.col("team_games"))).drop(["pct_sum", "team_games"])
 
@@ -239,15 +244,24 @@ def build(
         season=pl.lit(season, dtype=pl.Int64),
         name=pl.coalesce([pl.col("roster_name"), pl.col("players_name")]),
         team=pl.coalesce([pl.col("roster_team"), pl.col("stat_team"), pl.col("snap_team"), pl.col("players_team")]),
-        position=pl.coalesce(
+        position=pl.when(pos.current_skill_expr("depth_position", "roster_position").is_not_null())
+        .then(pl.coalesce([pl.col("depth_position"), pl.col("roster_position")]))
+        .otherwise(
+            pl.coalesce(
+                [
+                    pl.col("contract_position"),
+                    pl.col("depth_position"),
+                    pl.col("roster_position"),
+                    pl.col("players_position"),
+                ]
+            )
+        ),
+        pos_group=pl.coalesce(
             [
-                pl.col("contract_position"),
-                pl.col("depth_position"),
-                pl.col("roster_position"),
-                pl.col("players_position"),
+                pos.current_skill_expr("depth_position", "roster_position"),
+                pos.group_expr("contract_position", "depth_position", "roster_position", "players_position"),
             ]
         ),
-        pos_group=pos.group_expr("contract_position", "depth_position", "roster_position", "players_position"),
         age=_age(pl.coalesce([pl.col("roster_birth"), pl.col("players_birth")]), season),
         draft_number=pl.coalesce([pl.col("roster_draft"), pl.col("players_draft")]).cast(pl.Int64, strict=False),
         years_exp=pl.col("years_exp").cast(pl.Int64, strict=False),
@@ -263,9 +277,11 @@ def build(
         pressure_rate=_rate(pl.col("pressures"), pl.col("snaps")),
         sacks=pl.max_horizontal(pl.col("def_sacks"), pl.col("pfr_sacks")),
         tfl=pl.col("def_tackles_for_loss"),
+        # splash plays per snap. Tackles are left out: they mostly measure where the run went (a downhill run-fitter
+        # piles them up on short gains), the feed has solo tackles but not assists, and a coverage linebacker's
+        # work shows up as passes defended and interceptions instead.
         play_rate=_rate(
-            pl.col("def_tackles_solo")
-            + pl.col("def_tackles_for_loss")
+            pl.col("def_tackles_for_loss")
             + pl.col("def_sacks")
             + pl.col("def_pass_defended")
             + pl.col("def_interceptions")

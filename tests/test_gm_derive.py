@@ -256,3 +256,89 @@ def test_an_exercised_option_keeps_a_player_under_contract_and_void_years_do_not
         )["00-A"]
         == 0
     )
+
+
+def test_special_teams_snaps_do_not_make_a_starter():
+    """A core special-teamer (Yankoff: ~10% of offense, ~80% of kicks) read as the starting RB on his kick snaps."""
+    from ingest.derive import production
+
+    def week(gsis, wk, off, off_pct, st, st_pct):
+        return {
+            "gsis_id": gsis,
+            "game_id": f"g{wk}",
+            "week": wk,
+            "team": "WAS",
+            "offense_snaps": off,
+            "offense_pct": off_pct,
+            "defense_snaps": 0,
+            "defense_pct": 0.0,
+            "st_snaps": st,
+            "st_pct": st_pct,
+        }
+
+    snaps = pl.DataFrame(
+        [week("00-ST", wk, 6, 0.1, 22, 0.8) for wk in (1, 2)] + [week("00-K", wk, 0, 0.0, 8, 0.3) for wk in (1, 2)]
+    )
+    out = {r["gsis_id"]: r for r in production._snaps(snaps).to_dicts()}
+    assert out["00-ST"]["snaps"] == 12 and out["00-ST"]["snap_share"] == pytest.approx(0.1)
+    assert out["00-K"]["snaps"] == 16 and out["00-K"]["snap_share"] == pytest.approx(0.3)  # a kicker keeps his kicks
+
+
+def test_this_seasons_skill_position_beats_the_contracts():
+    """OTC keeps the position a player signed at; Yankoff's contract says RB while the 2026 roster lists him at TE."""
+    from ingest.derive import production
+
+    contracts = seed_gm.contracts_frame()
+    contracts = contracts.with_columns(
+        position=pl.when(pl.col("gsis_id") == "00-W1").then(pl.lit("RB")).otherwise(pl.col("position"))
+    )
+    out = production.build(
+        seed_gm.player_game_stats_frame(),
+        seed_gm.snap_counts_frame(),
+        seed_gm.pfr_def_frame(),
+        seed_gm.rosters_frame().filter(pl.col("season") == 2026),
+        seed_gm.players_frame(),
+        contracts,
+        2026,
+    )
+    by = {r["gsis_id"]: r for r in out.to_dicts()}
+    assert by["00-W1"]["pos_group"] == "WR" and by["00-W1"]["position"] == "WR"
+    assert by["00-E1"]["position"] == "ED"  # off the skill groups the precise OTC label still wins
+
+
+def test_linebackers_rank_on_splash_plays_among_starters():
+    """A backup with a few tackles on 62 snaps outranked a 94%-snap rookie with 8 PD and 2 INT. Tackles no longer
+    count, and a linebacker below 40% of the defensive snaps is not ranked."""
+    from ingest.derive import production
+
+    pgs = seed_gm.player_game_stats_frame()
+    snaps = seed_gm.snap_counts_frame()
+    rosters = seed_gm.rosters_frame().filter(pl.col("season") == 2026)
+    lb = pgs.filter(pl.col("player_id") == "00-L1")  # Wagner: 10 solo tackles and 1 TFL a game on every snap
+    lb_snaps = snaps.filter(pl.col("gsis_id") == "00-L1")
+    lb_roster = rosters.filter(pl.col("gsis_id") == "00-L1")
+    zero = {c: 0 for c in ("def_tackles_solo", "def_tackles_for_loss")}
+    extra = {
+        # a coverage starter: few tackles, two passes defended a game
+        "00-CV": ({**zero, "def_tackles_solo": 3, "def_pass_defended": 2}, 64, 0.94),
+        # a part-timer: a TFL a game on a quarter of the snaps (the best rate, but not a starter)
+        "00-BK": ({**zero, "def_tackles_solo": 3, "def_tackles_for_loss": 1}, 16, 0.25),
+    }
+    for gsis, (stats, n, pct) in extra.items():
+        pgs = pl.concat(
+            [pgs, lb.with_columns(player_id=pl.lit(gsis), **{k: pl.lit(v) for k, v in stats.items()})],
+            how="diagonal_relaxed",
+        )
+        snaps = pl.concat(
+            [snaps, lb_snaps.with_columns(gsis_id=pl.lit(gsis), defense_snaps=pl.lit(n), defense_pct=pl.lit(pct))],
+            how="diagonal_relaxed",
+        )
+        rosters = pl.concat([rosters, lb_roster.with_columns(gsis_id=pl.lit(gsis))], how="diagonal_relaxed")
+    out = production.build(
+        pgs, snaps, seed_gm.pfr_def_frame(), rosters, seed_gm.players_frame(), seed_gm.contracts_frame(), 2026
+    )
+    by = {r["gsis_id"]: r for r in out.to_dicts()}
+    assert by["00-BK"]["pos_group"] == "LB" and not by["00-BK"]["qualified"] and by["00-BK"]["production_pct"] is None
+    assert by["00-CV"]["play_rate"] == pytest.approx(2 / 64)
+    assert by["00-L1"]["play_rate"] == pytest.approx(1 / 65)
+    assert by["00-CV"]["production_pct"] == 1.0 and by["00-L1"]["production_pct"] == 0.5
