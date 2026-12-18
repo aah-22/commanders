@@ -78,7 +78,7 @@ jobs:
         with: { name: py-coverage }
       - uses: actions/download-artifact@v8
         with: { name: web-coverage, path: web/coverage }
-      - uses: SonarSource/sonarqube-scan-action@v8
+      - uses: SonarSource/sonarqube-scan-action@v9
         if: env.SONAR_TOKEN != ''
         env:
           SONAR_HOST_URL: https://sonarcloud.io
